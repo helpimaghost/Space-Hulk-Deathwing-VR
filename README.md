@@ -1,5 +1,5 @@
-# 6DOF Profile v1.41
-**by help im a ghost** · Last updated 12/2/2026
+# 6DOF Profile v1.42
+**by help im a ghost** · Last updated 12/5/2026
 
 ### ➡️ [Download the Launcher](https://github.com/helpimaghost/Space-Hulk-Deathwing-VR/releases/tag/Launcher)
 

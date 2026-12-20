@@ -10,7 +10,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <GenerateAppConfigurationFile>false</GenerateAppConfigurationFile>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <Version>0.29.0</Version>
+    <Version>0.30.0</Version>
     <Product>Space Hulk Deathwing VR Launcher</Product>
   </PropertyGroup>
 

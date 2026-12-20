@@ -33,9 +33,16 @@ namespace SHDVRInstaller
             "24 GB: a 6 GB pool; distant and unseen textures lose detail first.\n" +
             "16 GB: a 3 GB pool, and every texture one step down (4K shows as 2K).\n" +
             "8 GB: as 16 GB in a 1.5 GB pool; distant and unseen textures drop further.";
+        const string UpscalerTip = "What anti-aliases and upscales the game in place of its own TAA.\n\n" +
+            "Off: the game's own TAA.\n" +
+            "DLSS: NVIDIA DLSS, for NVIDIA RTX graphics cards.\n" +
+            "FSR: AMD FidelityFX Super Resolution, for other graphics cards (FSR 4 on the AMD cards that have it). " +
+            "Downloaded the first time you pick it.\n\n" +
+            "The quality next to it is the render scale (r.ScreenPercentage, per eye in VR); at 100% the game renders at full " +
+            "resolution and the upscaler only anti-aliases (DLAA / Native AA). Changes take effect the next time the game starts.";
 
         /// <summary>The order of the options under Space Hulk Deathwing VR, by their names.</summary>
-        static readonly string[] VrOptionOrder = { "Play style", "DLSS", "Active Reload", "Hide Hood", "Tourist Mode", SkipIntro.Title, "Project Grim Dark" };
+        static readonly string[] VrOptionOrder = { "Play style", "Upscaler", "Active Reload", "Hide Hood", "Tourist Mode", SkipIntro.Title, "Project Grim Dark" };
 
         readonly ThemedTip tip = new ThemedTip();
         TableLayoutPanel root;
@@ -50,13 +57,14 @@ namespace SHDVRInstaller
         TableLayoutPanel gameLine;
         Label gamePath;
         LinkLabel gameChange;
-        Label gameStatus, vrStatus, dlssNote, llodStatus, texStatus, hapticsStatus, noticeText;
+        Label gameStatus, vrStatus, upscaleNote, llodStatus, texStatus, hapticsStatus, noticeText;
         TableLayoutPanel texRow;
         ThemedButton browse, vrInstall, vrUpdate, llodInstall, llodUpdate, texInstall, texUpdate, hapticsInstall, hapticsUpdate, launch, launchFlat, noticeButton;
         TableLayoutPanel launchRow; // LAUNCH IN VR, and LAUNCH FLATSCREEN beside it once the VR release supports it
-        ThemedCheckBox dlssCheck, llodCheck, texCheck, hapticsCheck, skipCheck;
+        ThemedCheckBox llodCheck, texCheck, hapticsCheck, skipCheck;
         Label skipNote;
-        ThemedDropDown dlssLevel, vramLevel;
+        // Upscaler: Off / DLSS / FSR (UpscalerMode order), and the render scale next to it.
+        ThemedDropDown upscalerPick, upscaleLevel, vramLevel;
         ThemedDropDown[] scriptPicks;
         // Active Reload's Visual Guide: None / Default / Custom (a colour swatch and an opacity slider, shown for Custom).
         ThemedDropDown guidePick;
@@ -78,7 +86,7 @@ namespace SHDVRInstaller
         // What the update check found (null until it has run, or when that source could not be reached).
         Updates.LauncherRelease launcherUpdate;
         VrMod.Release vrLatest;
-        VrMod.Asset dlssLatest, hapticsLatest;
+        VrMod.Asset dlssLatest, fsrLatest, hapticsLatest;
         string llodLatest;
         List<Updates.NexusFile> texNexus;
 
@@ -119,7 +127,7 @@ namespace SHDVRInstaller
             CheckForUpdates();
         }
 
-        /// <summary>Asks GitHub (launcher, VR mod, DLSS) and Nexus (Last Light of Dawn) what is current; nothing is installed.</summary>
+        /// <summary>Asks GitHub (launcher, VR mod, DLSS, FSR) and Nexus (Last Light of Dawn) what is current; nothing is installed.</summary>
         void CheckForUpdates()
         {
             Log("Launcher " + Updates.Own.ToString(2) + ". Checking for updates ...");
@@ -127,12 +135,13 @@ namespace SHDVRInstaller
             {
                 Updates.LauncherRelease launcher = null;
                 VrMod.Release vr = null;
-                VrMod.Asset dlss = null, haptics = null;
+                VrMod.Asset dlss = null, fsr = null, haptics = null;
                 string llodVersion = null;
                 List<Updates.NexusFile> texFiles = null;
                 var failed = new List<string>();
                 try { launcher = Updates.GetLauncher(Config.GitHubRepo); } catch (Exception ex) { failed.Add("launcher (" + ex.Message + ")"); }
                 try { vr = VrMod.GetLatest(Config.GitHubRepo); dlss = Dlss.GetPackage(Config.GitHubRepo); } catch (Exception ex) { failed.Add("VR mod (" + ex.Message + ")"); }
+                try { fsr = Fsr.GetPackage(Config.GitHubRepo); } catch (Exception ex) { failed.Add("FSR (" + ex.Message + ")"); }
                 try { haptics = Haptics.GetPackage(Config.GitHubRepo); } catch (Exception ex) { failed.Add(Haptics.Title + " (" + ex.Message + ")"); }
                 try { llodVersion = Updates.NexusVersion(Config.LlodModId); } catch (Exception ex) { failed.Add("Last Light of Dawn (" + ex.Message + ")"); }
                 try { texFiles = Updates.NexusFiles(Config.TexturesModId); } catch (Exception ex) { failed.Add(textures.Name + " (" + ex.Message + ")"); }
@@ -142,6 +151,7 @@ namespace SHDVRInstaller
                     {
                         vrLatest = vr;
                         dlssLatest = dlss;
+                        fsrLatest = fsr;
                         hapticsLatest = haptics;
                         llodLatest = llodVersion;
                         texNexus = texFiles;
@@ -154,7 +164,7 @@ namespace SHDVRInstaller
                             FitHeight();
                         }
                         Log("Latest: launcher " + (launcher?.Version.ToString(2) ?? "?") + ", VR mod " + (vr?.Tag ?? "?") +
-                            ", DLSS " + (dlss?.Name ?? "?") + ", haptics " + (haptics != null ? Haptics.Version(haptics.Name) : "?") +
+                            ", DLSS " + (dlss?.Name ?? "?") + ", FSR " + (fsr?.Name ?? "?") + ", haptics " + (haptics != null ? Haptics.Version(haptics.Name) : "?") +
                             ", Last Light of Dawn " + (llodVersion ?? "?") +
                             ", texture pack files " + (texFiles != null ? texFiles.Count(f => f.Category == "MAIN").ToString() : "?") + ".");
                         RefreshStatus();
@@ -219,7 +229,7 @@ namespace SHDVRInstaller
                 RefreshStatus();
             };
 
-            // Space Hulk Deathwing VR (+ DLSS)
+            // Space Hulk Deathwing VR (+ DLSS / FSR)
             vrCard = new Card("Space Hulk Deathwing VR") { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
             var vt = RowGrid();
             vrStatus = StatusLabel();
@@ -227,22 +237,29 @@ namespace SHDVRInstaller
             vrUpdate = Btn("Update");
             vrInstall.Click += (s, e) => VrInstall(false);
             vrUpdate.Click += (s, e) => VrInstall(true);
-            dlssCheck = new ThemedCheckBox();
-            dlssCheck.CheckedChanged += (s, e) => DlssToggled();
-            dlssLevel = new ThemedDropDown
+            // Upscaler: a picker like Play style's (Off / DLSS / FSR), then the render scale and a note.
+            upscalerPick = new ThemedDropDown
             {
-                Items = Dlss.Names.Select((n, i) => n + "   ·   " + Dlss.Percents[i] + "%").ToArray(),
+                Items = new[] { UpscalerMode.Off, UpscalerMode.Dlss, UpscalerMode.Fsr }.Select(Dlss.Name).ToArray(),
+                AutoSize = true, MinimumSize = new Size(100, 30), Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 8, 2),
+            };
+            upscalerPick.Picked += UpscalerPicked;
+            upscaleLevel = new ThemedDropDown
+            {
+                Items = LevelItems(UpscalerMode.Dlss),
                 AutoSize = true, MinimumSize = new Size(190, 30), Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 12, 2),
             };
-            dlssLevel.Picked += DlssPicked;
-            dlssNote = new Label { AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Palette.BoneDim, Margin = new Padding(4, 0, 0, 0) };
-            var dlssRow = OptionRow(Toggle(dlssCheck, "DLSS", null), dlssLevel, dlssNote);
+            upscaleLevel.Picked += LevelPicked;
+            upscaleNote = new Label { AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Palette.BoneDim, Margin = new Padding(4, 0, 0, 0) };
+            var upscalerName = new Label { Text = "Upscaler", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Palette.Bone, Margin = new Padding(22, 0, 14, 0) };
+            tip.SetToolTip(upscalerName, UpscalerTip);
+            var upscalerRow = OptionRow(upscalerName, upscalerPick, upscaleLevel, upscaleNote);
             vt.Controls.Add(vrStatus, 0, 0);
             vt.SetColumnSpan(vrStatus, 2);
             vt.Controls.Add(vrInstall, 2, 0);
             vt.Controls.Add(vrUpdate, 3, 0);
             // The option rows are built first, then placed in VrOptionOrder.
-            var optionRows = new List<KeyValuePair<string, Control>> { new KeyValuePair<string, Control>("DLSS", dlssRow) };
+            var optionRows = new List<KeyValuePair<string, Control>> { new KeyValuePair<string, Control>("Upscaler", upscalerRow) };
             // Game toggles that are paks (Tourist Mode, Hide Hood from the release; Project Grim Dark from Nexus), each switched on or off by renaming.
             pakChecks = new ThemedCheckBox[PakToggle.Shown.Length];
             pakNotes = new Label[PakToggle.Shown.Length];
@@ -598,14 +615,15 @@ namespace SHDVRInstaller
         }
 
         /// <summary>
-        /// Lines up the option pickers (Play style, DLSS) once the window is laid out at its real scale: the name before each
-        /// is padded so they all start where the furthest one does, and they all take the widest one's width.
+        /// Lines up the option pickers (Play style, Upscaler) once the window is laid out at its real scale: the name before each
+        /// is padded so they all start where the furthest one does, and they all take the widest one's width, except the
+        /// short Off / DLSS / FSR picker, which leaves room for the render scale beside it.
         /// </summary>
         void AlignPickers()
         {
-            var pickers = new[] { dlssLevel }.Concat(scriptPicks.Where(x => x != null)).Concat(new[] { guidePick }.Where(x => x != null)).ToList();
+            var pickers = new[] { upscalerPick }.Concat(scriptPicks.Where(x => x != null)).Concat(new[] { guidePick }.Where(x => x != null)).ToList();
             if (pickers.Count < 2) return;
-            int left = pickers.Max(pk => pk.Left), width = pickers.Max(pk => pk.Width);
+            int left = pickers.Max(pk => pk.Left), width = pickers.Where(pk => pk != upscalerPick).Select(pk => pk.Width).DefaultIfEmpty(0).Max();
             foreach (var pk in pickers)
             {
                 int add = left - pk.Left;
@@ -614,7 +632,7 @@ namespace SHDVRInstaller
                     var lead = pk.Parent.Controls[pk.Parent.Controls.GetChildIndex(pk) - 1];
                     lead.Margin = new Padding(lead.Margin.Left, lead.Margin.Top, lead.Margin.Right + add, lead.Margin.Bottom);
                 }
-                pk.MinimumSize = new Size(width, pk.MinimumSize.Height);
+                if (pk != upscalerPick) pk.MinimumSize = new Size(width, pk.MinimumSize.Height);
             }
         }
 
@@ -661,6 +679,8 @@ namespace SHDVRInstaller
             bool vrInstalled = settings.VrVersion.Length > 0 && File.Exists(paths.Injector);
             bool vrNewer = vrInstalled && vrLatest != null && vrLatest.Tag != settings.VrVersion;
             bool dlssNewer = ok && dlssLatest != null && Dlss.Installed(paths) && dlssLatest.Key != settings.DlssAsset;
+            // FSR's package is only kept current once it is installed (it is downloaded the first time FSR is picked).
+            bool fsrNewer = ok && fsrLatest != null && Fsr.Installed(paths) && fsrLatest.Key != settings.FsrAsset;
             bool uevrNewer = vrInstalled && vrLatest != null && vrLatest.Uevr.Key != settings.UevrAsset;
             int scriptsOff = 0;
             try { if (vrInstalled) scriptsOff = ScriptCheck.Check(paths, settings).Count; } catch (Exception) { } // status only
@@ -668,13 +688,15 @@ namespace SHDVRInstaller
                           + (vrNewer ? "   ·   update available: " + vrLatest.Tag : "")
                           + (uevrNewer ? "   ·   UEVR update available" : "")
                           + (dlssNewer ? "   ·   DLSS update available" : "")
+                          + (fsrNewer ? "   ·   FSR update available" : "")
                           + (scriptsOff > 0 ? "   ·   " + scriptsOff + (scriptsOff == 1 ? " script differs" : " scripts differ") + " from the release" : "");
-            vrStatus.ForeColor = vrNewer || uevrNewer || dlssNewer || scriptsOff > 0 ? Palette.GoldBright : Palette.Bone;
-            vrUpdate.Primary = vrNewer || uevrNewer || dlssNewer || scriptsOff > 0;
+            bool anyNewer = vrNewer || uevrNewer || dlssNewer || fsrNewer;
+            vrStatus.ForeColor = anyNewer || scriptsOff > 0 ? Palette.GoldBright : Palette.Bone;
+            vrUpdate.Primary = anyNewer || scriptsOff > 0;
             vrUpdate.Invalidate();
             // A collapsed VR card opens when an update is available: once per update per run, and not saved, so it stays
             // folded next time once there is nothing new.
-            string pending = vrNewer || uevrNewer || dlssNewer ? vrLatest?.Tag + "|" + vrLatest?.Uevr?.Key + "|" + dlssLatest?.Key : null;
+            string pending = anyNewer ? vrLatest?.Tag + "|" + vrLatest?.Uevr?.Key + "|" + dlssLatest?.Key + "|" + (fsrNewer ? fsrLatest.Key : "") : null;
             if (pending != null && pending != expandedFor && vrCard.Collapsed)
             {
                 expandedFor = pending;
@@ -682,7 +704,7 @@ namespace SHDVRInstaller
                 try { vrCard.Collapsed = false; } finally { autoExpanding = false; }
             }
 
-            RefreshDlss(ok);
+            RefreshUpscaler(ok);
             RefreshPakToggles(ok);
             RefreshScriptToggles(ok);
             RefreshSkipIntro(ok);
@@ -706,23 +728,32 @@ namespace SHDVRInstaller
             gameChange.Enabled = !busy;
         }
 
-        void RefreshDlss(bool ok)
+        /// <summary>The render scale picker's items in the mode's names ("DLAA   ·   100%" or "Native AA   ·   100%" ...).</summary>
+        static string[] LevelItems(UpscalerMode mode) => Dlss.NamesFor(mode).Select((n, i) => n + "   ·   " + Dlss.Percents[i] + "%").ToArray();
+
+        void RefreshUpscaler(bool ok)
         {
-            bool installed = ok && Dlss.Installed(paths), on = installed && Dlss.On(paths);
+            bool installed = ok && Dlss.Installed(paths);
+            var mode = installed ? Dlss.Mode(paths) : UpscalerMode.Off;
+            bool on = mode != UpscalerMode.Off, noRtx = gpu == "";
+            upscalerPick.SelectedIndex = (int)mode;
+            upscalerPick.Enabled = !busy && installed;
+            upscalerPick.Invalidate();
+            // While off, the scale shows what DLSS or FSR (FSR when there is no RTX card) would start with.
             string sp = on ? Dlss.ScreenPercentage(paths) ?? Dlss.NativePercent : settings.DlssPercent;
-            dlssLevel.SelectedIndex = Dlss.IndexOf(sp);
-            dlssLevel.Custom = sp + "%   (custom)";
-            dlssLevel.Invalidate();
-            suppressToggle = true;
-            dlssCheck.Checked = on;
-            suppressToggle = false;
-            bool noRtx = gpu == "";
-            dlssCheck.Enabled = !busy && installed && (!noRtx || on);
-            dlssLevel.Enabled = !busy && on;
-            dlssNote.Text = !installed ? "Not installed: Install or Update above adds it"
-                          : noRtx ? "Needs an NVIDIA RTX graphics card (none found)"
-                          : gpu ?? "";
-            dlssNote.ForeColor = installed && noRtx ? Palette.Bad : Palette.BoneDim;
+            upscaleLevel.Items = LevelItems(on ? mode : noRtx ? UpscalerMode.Fsr : UpscalerMode.Dlss);
+            upscaleLevel.SelectedIndex = Dlss.IndexOf(sp);
+            upscaleLevel.Custom = sp + "%   (custom)";
+            upscaleLevel.Enabled = !busy && on;
+            upscaleLevel.Invalidate();
+            bool fsrMissing = mode == UpscalerMode.Fsr && !Fsr.Installed(paths);
+            bool bad = mode == UpscalerMode.Dlss && noRtx || fsrMissing;
+            upscaleNote.Text = !installed ? "Not installed: Install or Update above adds it"
+                             : mode == UpscalerMode.Dlss && noRtx ? "Needs an NVIDIA RTX card (none found): pick FSR"
+                             : fsrMissing ? "AMD's FSR files are missing: pick FSR again"
+                             : mode == UpscalerMode.Fsr ? "AMD FidelityFX Super Resolution"
+                             : gpu ?? "";
+            upscaleNote.ForeColor = bad ? Palette.Bad : Palette.BoneDim;
         }
 
         void RefreshPakToggles(bool ok)
@@ -958,7 +989,7 @@ namespace SHDVRInstaller
             {
                 using (var dlg = new OpenFileDialog
                 {
-                    Title = "Choose " + Config.ProfileAsset + ", the UEVR zip and/or the DLSS zip",
+                    Title = "Choose " + Config.ProfileAsset + ", the UEVR zip, the DLSS zip and/or the FSR zip",
                     Filter = "Release zips (*.zip)|*.zip",
                     Multiselect = true,
                 })
@@ -969,10 +1000,11 @@ namespace SHDVRInstaller
                     {
                         string uevr = zips.FirstOrDefault(VrMod.IsUevrZip);
                         string dlss = zips.FirstOrDefault(z => z != uevr && Dlss.IsPackage(z));
-                        string profile = zips.FirstOrDefault(z => z != uevr && z != dlss);
-                        if (profile == null && dlss == null) throw new Exception("Choose " + Config.ProfileAsset + " or the DLSS zip.");
-                        Setup.Install(p, settings, profile, uevr, "local", dlss,
-                            dlss == null ? null : "local|" + Path.GetFileName(dlss) + "|" + new FileInfo(dlss).Length, Log, Progress);
+                        string fsr = zips.FirstOrDefault(z => z != uevr && z != dlss && Fsr.IsPackage(z));
+                        string profile = zips.FirstOrDefault(z => z != uevr && z != dlss && z != fsr);
+                        if (profile == null && dlss == null && fsr == null) throw new Exception("Choose " + Config.ProfileAsset + ", the DLSS zip or the FSR zip.");
+                        Func<string, string> key = z => z == null ? null : "local|" + Path.GetFileName(z) + "|" + new FileInfo(z).Length;
+                        Setup.Install(p, settings, profile, uevr, "local", dlss, key(dlss), fsr, key(fsr), Log, Progress);
                         ScriptCheck.RemoveExtra(p, settings, Log);
                     });
                 }
@@ -985,22 +1017,26 @@ namespace SHDVRInstaller
                 var r = VrMod.GetLatest(Config.GitHubRepo);
                 var dlss = Dlss.GetPackage(Config.GitHubRepo);
                 if (dlss == null) Log("No DLSS release (tag \"" + Dlss.ReleaseTag + "\") found; DLSS skipped.");
+                // FSR's package only once it is installed (picking FSR downloads it the first time).
+                var fsr = Fsr.Installed(p) ? Fsr.GetPackage(Config.GitHubRepo) : null;
                 bool vrCurrent = update && r.Tag == settings.VrVersion && File.Exists(p.Injector);
                 bool uevrCurrent = update && r.Uevr.Key == settings.UevrAsset && File.Exists(p.Injector);
                 bool dlssCurrent = dlss == null || (update && dlss.Key == settings.DlssAsset && Dlss.Installed(p));
+                bool fsrCurrent = fsr == null || (update && fsr.Key == settings.FsrAsset);
                 // Edited or missing release scripts come back from the profile zip even when the release itself is current.
                 var scripts = ScriptCheck.Check(p, settings);
                 bool restore = vrCurrent && ScriptCheck.NeedsRelease(p, settings, scripts);
-                if (vrCurrent && uevrCurrent && dlssCurrent && !restore)
+                if (vrCurrent && uevrCurrent && dlssCurrent && fsrCurrent && !restore)
                 {
                     ScriptCheck.RemoveExtra(p, settings, Log);
-                    Log("Already up to date (" + r.Tag + ", UEVR " + r.Uevr.Name + (dlss != null ? ", " + dlss.Name : "") + ").");
+                    Log("Already up to date (" + r.Tag + ", UEVR " + r.Uevr.Name + (dlss != null ? ", " + dlss.Name : "") + (fsr != null ? ", " + fsr.Name : "") + ").");
                     return;
                 }
                 var get = new List<VrMod.Asset>();
                 if (!vrCurrent || restore) get.Add(r.Profile);
                 if (!uevrCurrent) get.Add(r.Uevr);
                 if (!dlssCurrent) get.Add(dlss);
+                if (!fsrCurrent) get.Add(fsr);
                 var zips = new Dictionary<VrMod.Asset, string>();
                 try
                 {
@@ -1012,10 +1048,11 @@ namespace SHDVRInstaller
                         zips[a] = VrMod.Download(p, a, f => Progress(lo + f * span));
                     }
                     Log("Installing " + string.Join(" + ", get.Select(a => a != r.Profile ? a.Name : vrCurrent ? r.Tag + " scripts" : r.Tag)) + " ...");
-                    if (!vrCurrent || !uevrCurrent || !dlssCurrent)
+                    if (!vrCurrent || !uevrCurrent || !dlssCurrent || !fsrCurrent)
                         Setup.Install(p, settings,
                             vrCurrent ? null : zips[r.Profile], uevrCurrent ? null : zips[r.Uevr], r.Tag,
-                            dlssCurrent ? null : zips[dlss], dlss?.Key, Log, Progress);
+                            dlssCurrent ? null : zips[dlss], dlss?.Key,
+                            fsrCurrent ? null : zips[fsr], fsr?.Key, Log, Progress);
                     if (!uevrCurrent) { settings.UevrAsset = r.Uevr.Key; settings.Save(); }
                     if (restore) ScriptCheck.Restore(p, settings, zips[r.Profile], Log);
                     ScriptCheck.RemoveExtra(p, settings, Log);
@@ -1027,25 +1064,44 @@ namespace SHDVRInstaller
             });
         }
 
-        void DlssToggled()
+        /// <summary>Off / DLSS / FSR picked (index = UpscalerMode). FSR's package is downloaded here the first time.</summary>
+        void UpscalerPicked(int index)
         {
-            if (suppressToggle) return;
-            bool on = dlssCheck.Checked;
+            var mode = (UpscalerMode)index;
+            var now = Dlss.Mode(paths);
+            if (mode == now && (mode != UpscalerMode.Fsr || Fsr.Installed(paths))) return;
             if (!Ready()) { RefreshStatus(); return; }
+            string problem =
+                !Dlss.Installed(paths) ? "The upscaler comes with the VR mod: Install or Update it above first."
+                : mode == UpscalerMode.Dlss && gpu == "" ? "DLSS needs an NVIDIA RTX graphics card, and none was found. Pick FSR instead."
+                : mode == UpscalerMode.Fsr && !Dlss.SupportsFsr(paths) ? Fsr.NeedsNewerProxy
+                : null;
+            if (problem != null)
+            {
+                MessageBox.Show(this, problem, "Upscaler", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                RefreshStatus();
+                return;
+            }
             var p = paths;
-            string percent = settings.DlssPercent;
-            Run(on ? "Turn DLSS on" : "Turn DLSS off", () => Dlss.Set(p, on, percent, Log));
+            // DLSS <-> FSR keeps the render scale shown (a custom one too); from off, the last one picked.
+            string percent = now != UpscalerMode.Off ? Dlss.ScreenPercentage(paths) ?? settings.DlssPercent : settings.DlssPercent;
+            Run(mode == UpscalerMode.Off ? "Turn the upscaler off" : "Upscaler: " + Dlss.Name(mode), () =>
+            {
+                if (mode == UpscalerMode.Fsr) Fsr.Fetch(p, settings, Log, Progress);
+                Dlss.Set(p, mode, percent, Log);
+            });
         }
 
-        void DlssPicked(int index)
+        void LevelPicked(int index)
         {
             settings.DlssPercent = Dlss.Percents[index];
             try { settings.Save(); } catch { }
-            if (!Dlss.On(paths)) { RefreshStatus(); return; }
+            var mode = Dlss.Mode(paths);
+            if (mode == UpscalerMode.Off) { RefreshStatus(); return; }
             if (!Ready()) { RefreshStatus(); return; }
             var p = paths;
             string percent = settings.DlssPercent;
-            Run("DLSS quality: " + Dlss.Label(percent), () => Dlss.Set(p, true, percent, Log));
+            Run(Dlss.Name(mode) + " quality: " + Dlss.Label(percent, mode), () => Dlss.Set(p, mode, percent, Log));
         }
 
         void PakToggled(PakToggle t, ThemedCheckBox box)

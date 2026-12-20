@@ -95,6 +95,7 @@ namespace SHDVRInstaller
         public string DlssPercent = Dlss.NativePercent;
         public bool InjectorOpenXrSet;
         public string DlssAsset = "";
+        public string FsrAsset = "";
         public string HapticsAsset = "";
         public string UevrAsset = "";
         public string TexturePreset = TextureBudget.Default;
@@ -118,6 +119,7 @@ namespace SHDVRInstaller
                 else if (k == "DlssPercent" && Dlss.IndexOf(v) >= 0) DlssPercent = Dlss.Percents[Dlss.IndexOf(v)];
                 else if (k == "InjectorOpenXrSet") InjectorOpenXrSet = v == "1";
                 else if (k == "DlssAsset") DlssAsset = v;
+                else if (k == "FsrAsset") FsrAsset = v;
                 else if (k == "HapticsAsset") HapticsAsset = v;
                 else if (k == "UevrAsset") UevrAsset = v;
                 else if (k == "TexturePreset" && TextureBudget.Find(v) != null) TexturePreset = v;
@@ -129,7 +131,7 @@ namespace SHDVRInstaller
         {
             Directory.CreateDirectory(dir);
             File.WriteAllText(IniPath, "GamePath=" + GamePath + "\r\nVrVersion=" + VrVersion + "\r\nDlssPercent=" + DlssPercent +
-                "\r\nInjectorOpenXrSet=" + (InjectorOpenXrSet ? "1" : "0") + "\r\nDlssAsset=" + DlssAsset +
+                "\r\nInjectorOpenXrSet=" + (InjectorOpenXrSet ? "1" : "0") + "\r\nDlssAsset=" + DlssAsset + "\r\nFsrAsset=" + FsrAsset +
                 "\r\nHapticsAsset=" + HapticsAsset + "\r\nUevrAsset=" + UevrAsset + "\r\nTexturePreset=" + TexturePreset +
                 "\r\nCollapsedCards=" + string.Join(",", CollapsedCards.OrderBy(c => c)) + "\r\n");
         }
@@ -152,6 +154,17 @@ namespace SHDVRInstaller
         {
             Directory.CreateDirectory(dir);
             File.WriteAllLines(DlssFilesPath, files);
+        }
+
+        string FsrFilesPath => Path.Combine(dir, "fsr-files.txt");
+
+        public List<string> ReadFsrFiles() =>
+            File.Exists(FsrFilesPath) ? File.ReadAllLines(FsrFilesPath).Where(l => l.Length > 0).ToList() : new List<string>();
+
+        public void WriteFsrFiles(IEnumerable<string> files)
+        {
+            Directory.CreateDirectory(dir);
+            File.WriteAllLines(FsrFilesPath, files);
         }
 
         string HapticsFilesPath => Path.Combine(dir, "haptics-files.txt");
@@ -813,9 +826,13 @@ namespace SHDVRInstaller
         static int Byte(int x) => Math.Max(0, Math.Min(255, x));
     }
 
+    /// <summary>What the d3d11.dll proxy runs in place of the game's TAA. Off = the game's own TAA (the proxy is not loaded).</summary>
+    enum UpscalerMode { Off, Dlss, Fsr }
+
     /// <summary>
     /// The DLSS d3d11.dll proxy, from the repo's release tagged "dlss". Off = d3d11.dll renamed to d3d11.dll.disabled, so the
     /// game never loads it. The render scale is r.ScreenPercentage in the UEVR profile's user_script.txt (100 when DLSS is off).
+    /// A proxy that can also run FSR says so with an "Upscaler=DLSS" line in its dlss_proxy.ini, which picks DLSS or FSR (see Fsr).
     /// </summary>
     static class Dlss
     {
@@ -886,6 +903,24 @@ namespace SHDVRInstaller
         public static bool Installed(GamePaths p) => File.Exists(Ini(p)) && (File.Exists(Dll(p)) || File.Exists(Off(p)));
         public static bool On(GamePaths p) => File.Exists(Ini(p)) && File.Exists(Dll(p));
 
+        // "Upscaler=DLSS" / "Upscaler=FSR" in dlss_proxy.ini. The launcher only ever changes that line, never adds it: a proxy from
+        // before FSR has no such line, so the line being there is how the launcher knows the installed proxy can run FSR.
+        const string UpscalerKey = "Upscaler";
+
+        /// <summary>Whether the installed proxy can run FSR (its dlss_proxy.ini has an Upscaler line).</summary>
+        public static bool SupportsFsr(GamePaths p) => IniFile.Get(Ini(p), UpscalerKey) != null;
+
+        /// <summary>Off when the proxy is switched off (or missing); otherwise what its dlss_proxy.ini picks (DLSS when it does not say).</summary>
+        public static UpscalerMode Mode(GamePaths p) =>
+            !On(p) ? UpscalerMode.Off
+            : string.Equals(IniFile.Get(Ini(p), UpscalerKey), "FSR", StringComparison.OrdinalIgnoreCase) ? UpscalerMode.Fsr
+            : UpscalerMode.Dlss;
+
+        public static string Name(UpscalerMode mode) => mode == UpscalerMode.Fsr ? "FSR" : mode == UpscalerMode.Dlss ? "DLSS" : "Off";
+
+        /// <summary>The quality names for the mode, matching Percents: DLSS's ("DLAA" ...) or FSR's ("Native AA" ...).</summary>
+        public static string[] NamesFor(UpscalerMode mode) => mode == UpscalerMode.Fsr ? Fsr.Names : Names;
+
         public static int IndexOf(string percent)
         {
             if (!double.TryParse(percent, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v)) return -1;
@@ -894,10 +929,10 @@ namespace SHDVRInstaller
             return -1;
         }
 
-        public static string Label(string percent)
+        public static string Label(string percent, UpscalerMode mode = UpscalerMode.Dlss)
         {
             int i = IndexOf(percent);
-            return i >= 0 ? Names[i] + " (" + Percents[i] + "%)" : percent + "%";
+            return i >= 0 ? NamesFor(mode)[i] + " (" + Percents[i] + "%)" : percent + "%";
         }
 
         static readonly Regex Line = new Regex(@"^(\s*r\.ScreenPercentage\s+)(\S+)", RegexOptions.IgnoreCase);
@@ -926,37 +961,53 @@ namespace SHDVRInstaller
             File.WriteAllLines(p.UserScript, lines);
         }
 
-        public static void Set(GamePaths p, bool on, string percent, Log log)
+        /// <summary>
+        /// Switches the proxy off, or on with DLSS or FSR at the given render scale. FSR needs a proxy that supports it and AMD's
+        /// runtime from the FSR package (Fsr.Fetch); the caller makes sure of both, and this checks them again before changing anything.
+        /// </summary>
+        public static void Set(GamePaths p, UpscalerMode mode, string percent, Log log)
         {
-            if (on)
-            {
-                if (!File.Exists(Dll(p)) && File.Exists(Off(p))) File.Move(Off(p), Dll(p));
-                SetScreenPercentage(p, percent);
-                log("DLSS on: " + Label(percent) + ", r.ScreenPercentage " + percent + " in " + p.UserScript);
-            }
-            else
+            if (mode == UpscalerMode.Off)
             {
                 if (File.Exists(Dll(p))) { Util.DeleteFile(Off(p)); File.Move(Dll(p), Off(p)); }
                 SetScreenPercentage(p, NativePercent);
-                log("DLSS off: " + Dll(p) + " renamed to d3d11.dll.disabled, r.ScreenPercentage " + NativePercent + ".");
+                log("Upscaler off: " + Dll(p) + " renamed to d3d11.dll.disabled, r.ScreenPercentage " + NativePercent + ".");
+                return;
             }
+            if (mode == UpscalerMode.Fsr)
+            {
+                if (!SupportsFsr(p)) throw new Exception(Fsr.NeedsNewerProxy);
+                if (!Fsr.Installed(p)) throw new Exception("AMD's FSR files are not in " + p.Win64 + ". Pick FSR again to download them.");
+            }
+            if (!File.Exists(Dll(p)) && File.Exists(Off(p))) File.Move(Off(p), Dll(p));
+            // A proxy from before FSR has no Upscaler line and always runs DLSS.
+            if (SupportsFsr(p)) IniFile.Set(Ini(p), UpscalerKey, mode == UpscalerMode.Fsr ? "FSR" : "DLSS");
+            SetScreenPercentage(p, percent);
+            log(Name(mode) + " on: " + Label(percent, mode) + ", r.ScreenPercentage " + percent + " in " + p.UserScript);
         }
 
-        public sealed class Snapshot { public bool Installed, On; public string Percent; }
+        public sealed class Snapshot { public bool Installed; public UpscalerMode Mode; public string Percent; }
 
-        public static Snapshot Take(GamePaths p) => new Snapshot { Installed = Installed(p), On = On(p), Percent = ScreenPercentage(p) };
+        public static Snapshot Take(GamePaths p) => new Snapshot { Installed = Installed(p), Mode = Mode(p), Percent = ScreenPercentage(p) };
 
-        /// <summary>After an install: a first DLSS install starts off; an existing one keeps its state and quality.</summary>
+        /// <summary>
+        /// After an install: a first proxy install starts off; an existing one keeps its state (off, DLSS or FSR) and quality. A new
+        /// dlss_proxy.ini from the DLSS package says Upscaler=DLSS, so FSR is picked again here.
+        /// </summary>
         public static void Restore(GamePaths p, Snapshot before, Settings s, Log log)
         {
             if (!Installed(p)) return;
             if (!before.Installed)
             {
-                Set(p, false, null, log);
-                log("DLSS installed, switched off for now. Tick DLSS to use it (NVIDIA RTX only).");
+                Set(p, UpscalerMode.Off, null, log);
+                log("DLSS installed, switched off for now. Pick DLSS (NVIDIA RTX) or FSR (other graphics cards) under Upscaler to use it.");
             }
-            else if (before.On) Set(p, true, before.Percent ?? s.DlssPercent, log);
-            else Set(p, false, null, log);
+            else if (before.Mode == UpscalerMode.Fsr && !(SupportsFsr(p) && Fsr.Installed(p)))
+            {
+                Set(p, UpscalerMode.Off, null, log);
+                log("FSR switched off: " + (SupportsFsr(p) ? "AMD's FSR files are missing; pick FSR again to download them." : Fsr.NeedsNewerProxy));
+            }
+            else Set(p, before.Mode, before.Percent ?? s.DlssPercent, log);
         }
 
         /// <summary>Name of the first NVIDIA RTX adapter; "" if there is none; null if Windows could not be asked.</summary>
@@ -973,6 +1024,122 @@ namespace SHDVRInstaller
                 return "";
             }
             catch { return null; }
+        }
+    }
+
+    /// <summary>
+    /// AMD FidelityFX Super Resolution for the d3d11.dll proxy: AMD's FidelityFX runtime next to the game exe, from the repo's release
+    /// tagged "fsr" (a zip whose name starts with SpaceHulkDeathwing-FSR). The proxy runs FSR in place of DLSS when its
+    /// dlss_proxy.ini says Upscaler=FSR; the proxy itself, and the switch to the game's TAA, stay the DLSS package's (Dlss).
+    /// The package is downloaded the first time FSR is picked, and Update keeps it current once it is installed.
+    /// </summary>
+    static class Fsr
+    {
+        public const string ReleaseTag = "fsr";
+        public const string PackageStart = "SpaceHulkDeathwing-FSR";
+
+        /// <summary>AMD's runtime: the loader, and the upscaler it loads (FSR 4 on the graphics cards that have it, FSR 3.1 on the rest).</summary>
+        public static readonly string[] Runtime = { "amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll" };
+
+        /// <summary>FSR's names for Dlss.Percents.</summary>
+        public static readonly string[] Names = { "Native AA", "Ultra Quality", "Quality", "Balanced", "Performance" };
+
+        public const string NeedsNewerProxy =
+            "The installed DLSS proxy (d3d11.dll) is from before FSR. Update the VR mod (Update above) for one that runs FSR, then pick FSR again.";
+
+        /// <summary>The FSR zip on the "fsr" release; null when the repo has no such release.</summary>
+        public static VrMod.Asset GetPackage(string repo)
+        {
+            Dictionary<string, object> release;
+            try { release = (Dictionary<string, object>)VrMod.Api(repo, "/releases/tags/" + ReleaseTag); }
+            catch (Exception ex) when (ex.Message.StartsWith("No release found")) { return null; }
+            return VrMod.Find(release, n => n.StartsWith(PackageStart, StringComparison.OrdinalIgnoreCase) && n.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static bool IsPackage(string zipPath)
+        {
+            using (var zip = ZipFile.OpenRead(zipPath))
+                return Runtime.All(n => zip.Entries.Any(e => e.Name.Equals(n, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        public static bool Installed(GamePaths p) => Runtime.All(n => File.Exists(Path.Combine(p.Win64, n)));
+
+        /// <summary>
+        /// Unpacks the package's DLLs and AMD's license next to the game exe. A d3d11.dll or dlss_proxy.ini in it is left out: the
+        /// proxy comes from the DLSS package only, so there is never a second one to keep in step.
+        /// </summary>
+        public static void Install(GamePaths p, Settings s, string zipPath, string key, Log log)
+        {
+            if (!IsPackage(zipPath)) throw new Exception(Path.GetFileName(zipPath) + " is not the FSR package (no " + string.Join(" / ", Runtime) + ").");
+            var previous = s.ReadFsrFiles();
+            var installed = new List<string>();
+            Directory.CreateDirectory(p.Win64);
+            using (var zip = ZipFile.OpenRead(zipPath))
+                foreach (var e in zip.Entries.Where(x => x.Name.Length > 0))
+                {
+                    bool dll = e.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+                    bool license = e.Name.IndexOf("license", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!dll && !license) continue; // README etc.
+                    if (e.Name.Equals("d3d11.dll", StringComparison.OrdinalIgnoreCase) || e.Name.Equals("dlss_proxy.ini", StringComparison.OrdinalIgnoreCase))
+                    {
+                        log("Skipped " + e.Name + " in " + Path.GetFileName(zipPath) + ": the proxy comes from the DLSS package.");
+                        continue;
+                    }
+                    string dest = Path.GetFullPath(Path.Combine(p.Win64, e.Name));
+                    if (File.Exists(dest)) Util.ClearReadOnly(dest);
+                    e.ExtractToFile(dest, true);
+                    installed.Add(dest);
+                }
+            foreach (var old in previous.Except(installed, StringComparer.OrdinalIgnoreCase)) Util.DeleteFile(old);
+            s.WriteFsrFiles(installed);
+            s.FsrAsset = key ?? "";
+            s.Save();
+            log("FSR package " + Path.GetFileName(zipPath) + " installed to " + p.Win64);
+        }
+
+        /// <summary>Downloads and installs the FSR package unless it is already installed (Update keeps an installed one current).</summary>
+        public static void Fetch(GamePaths p, Settings s, Log log, Action<double> progress)
+        {
+            if (Installed(p)) return;
+            var a = GetPackage(Config.GitHubRepo)
+                ?? throw new Exception("There is no FSR download at github.com/" + Config.GitHubRepo + " yet (release \"" + ReleaseTag + "\").");
+            string zip = null;
+            try
+            {
+                log("Downloading " + a.Name + " (" + Util.Size(a.Size) + ") ...");
+                zip = VrMod.Download(p, a, progress);
+                Install(p, s, zip, a.Key, log);
+            }
+            finally
+            {
+                if (zip != null) try { File.Delete(zip); } catch { }
+            }
+        }
+    }
+
+    /// <summary>Reads and changes "key=value" lines in an ini file in place (comments, order, encoding and line ends kept).</summary>
+    static class IniFile
+    {
+        static Regex Line(string key) => new Regex(@"(?m)^([ \t]*" + Regex.Escape(key) + @"[ \t]*=[ \t]*)([^\r\n]*)");
+
+        /// <summary>The last key=value line's value, trimmed; null when the file or the line is not there.</summary>
+        public static string Get(string path, string key)
+        {
+            if (!File.Exists(path)) return null;
+            var m = Line(key).Matches(File.ReadAllText(path));
+            return m.Count == 0 ? null : m[m.Count - 1].Groups[2].Value.Trim();
+        }
+
+        /// <summary>Changes the value on every key=value line; the file is left alone when it has no such line.</summary>
+        public static void Set(string path, string key, string value)
+        {
+            if (!File.Exists(path)) return;
+            byte[] bytes = File.ReadAllBytes(path);
+            bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            string text = File.ReadAllText(path), changed = Line(key).Replace(text, m => m.Groups[1].Value + value);
+            if (changed == text) return;
+            Util.ClearReadOnly(path);
+            File.WriteAllText(path, changed, new UTF8Encoding(bom));
         }
     }
 
@@ -1696,15 +1863,17 @@ namespace SHDVRInstaller
     static class Setup
     {
         /// <summary>
-        /// Installs the parts given (profile zip with or without the UEVR zip; the DLSS zip), then puts DLSS back as it was.
-        /// The profile ships r.ScreenPercentage 100, so a VR update alone would otherwise switch the render scale back.
+        /// Installs the parts given (profile zip with or without the UEVR zip; the DLSS zip; the FSR zip), then puts the upscaler
+        /// back as it was (off, DLSS or FSR). The profile ships r.ScreenPercentage 100, so a VR update alone would otherwise switch
+        /// the render scale back.
         /// </summary>
         public static void Install(GamePaths p, Settings s, string profileZip, string uevrZip, string version, string dlssZip, string dlssKey,
-            Log log, Action<double> progress)
+            string fsrZip, string fsrKey, Log log, Action<double> progress)
         {
             var before = Dlss.Take(p);
             if (profileZip != null || uevrZip != null) VrMod.Install(p, s, profileZip, uevrZip, version, log, progress);
             if (dlssZip != null) Dlss.Install(p, s, dlssZip, dlssKey, log);
+            if (fsrZip != null) Fsr.Install(p, s, fsrZip, fsrKey, log);
             Dlss.Restore(p, before, s, log);
             if (profileZip != null) TextureBudget.Reapply(p, s, log);
         }

@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>SpaceHulkDeathwingVR-Launcher</AssemblyName>
+    <RootNamespace>SHDVRInstaller</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <GenerateAppConfigurationFile>false</GenerateAppConfigurationFile>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Version>0.29.0</Version>
+    <Product>Space Hulk Deathwing VR Launcher</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="tests/**" />
+    <Compile Remove="tools/**" />
+  </ItemGroup>
+
+  <!-- Rendered controllers and the weapons behind them for the controls guide (art\controller_gen.py); without the controllers
+       the guide draws the vector ones. -->
+  <ItemGroup>
+    <EmbeddedResource Include="art\controllers\left.png" LogicalName="controller-left.png" />
+    <EmbeddedResource Include="art\controllers\right.png" LogicalName="controller-right.png" />
+    <EmbeddedResource Include="art\controllers\backdrop-left.jpg" LogicalName="backdrop-left.jpg" />
+    <EmbeddedResource Include="art\controllers\backdrop-right.jpg" LogicalName="backdrop-right.jpg" />
+    <EmbeddedResource Include="art\reload\reload-*.jpg" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Flatscreen's black start (FlatSplash, flatscreen\PLAN.md "Start screen in flat"): a silent black video for the startup
+       video's place (flatscreen\splash\blackmp4) and the pak that silences the startup video's sound cue
+       (flatscreen\splash\build_quiet_pak.py). -->
+  <ItemGroup>
+    <EmbeddedResource Include="art\flat\FlatSplash.mp4" LogicalName="FlatSplash.mp4" />
+    <EmbeddedResource Include="art\flat\994-ZZFlatQuietSplash_P.pak" LogicalName="994-ZZFlatQuietSplash_P.pak" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Management" />
+    <Reference Include="System.Xml.Linq" />
+  </ItemGroup>
+
+</Project>
